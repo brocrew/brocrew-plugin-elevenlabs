@@ -5,6 +5,7 @@ import { CallReceipts } from '../../shared/call-receipts.js'
 import { createAuthMiddleware } from '../../shared/http-auth.js'
 import { createLogger } from '../../shared/logger.js'
 import { startMcpHttp } from '../../shared/mcp-http.js'
+import { openInBrowser } from '../../shared/open-in-browser.js'
 import manifest from '../manifest-template.json' with { type: 'json' }
 import { registerAdminRoutes } from './adminRoutes.js'
 import type { loadConfig } from './config.js'
@@ -15,31 +16,30 @@ import { speechService } from './speech.js'
 import { voiceStore } from './state.js'
 import { createToolServer } from './toolServer.js'
 
-const host = '127.0.0.1'
-
 export async function startElevenLabs(
   { home, port, token, adminToken }: ReturnType<typeof loadConfig>,
   {
     baseUrl,
     player = systemPlayer(),
     logger = createLogger('elevenlabs'),
+    openBrowser = openInBrowser,
   }: {
     baseUrl?: string
     player?: ReturnType<typeof systemPlayer>
     logger?: ReturnType<typeof createLogger>
+    openBrowser?: (url: string) => Promise<void>
   } = {},
 ) {
   const store = voiceStore(home)
   const playback = playQueue(home, player, logger)
   const speech = speechService(store, elevenLabs(baseUrl), playback, player)
-  const app = createMcpExpressApp({ host, allowedHosts: [host, 'localhost', '[::1]'] })
-  // Match the supervisor packet limit so Settings can forward full templates and preview text.
-  app.use(createAuthMiddleware(token, adminToken, logger, 16 * 1024))
-  registerAdminRoutes(app, store, speech, logger, manifest.version)
   const receipts = new CallReceipts()
   const http = await startMcpHttp({
-    app,
-    host,
+    // Match the supervisor packet limit so Settings can forward full templates and preview text.
+    createApp: (hosts) =>
+      createMcpExpressApp(hosts).use(createAuthMiddleware(token, adminToken, logger, 16 * 1024)),
+    setupRoutes: (app) =>
+      registerAdminRoutes(app, store, speech, logger, manifest.version, openBrowser),
     port,
     isInitializeRequest,
     createTransport: (options) => new StreamableHTTPServerTransport(options),
