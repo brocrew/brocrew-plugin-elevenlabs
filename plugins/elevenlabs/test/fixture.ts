@@ -29,6 +29,7 @@ afterEach(async () => {
 
 export async function fakeProvider() {
   let allowKey = true
+  let refusal: { status: number; detail: Record<string, string> } | undefined
   const revoked = new Map<string, string | undefined>()
   const displayed = new Map([
     ['voice-a', 'Ash'],
@@ -53,6 +54,7 @@ export async function fakeProvider() {
     }
     if (!allowKey || ![KEY, OTHER_KEY].includes(String(req.headers['xi-api-key'])))
       return json(401, { detail: { message: KEY } })
+    if (refusal) return json(refusal.status, { detail: refusal.detail })
     const needs = url.pathname.startsWith('/v1/text-to-speech/')
       ? 'text_to_speech'
       : url.pathname === '/v1/user/subscription'
@@ -119,6 +121,9 @@ export async function fakeProvider() {
     lists,
     syntheses,
     deny: () => (allowKey = false),
+    /** Every answer from here on is this refusal, with a message that must never be passed on. */
+    refuseWith: (status: number, code: string, legacy = code) =>
+      (refusal = { status, detail: { code, status: legacy, message: KEY } }),
     // `shownAs` lets a test make the refusal name a permission this plugin does not know.
     revoke: (permission: string, shownAs?: string) => revoked.set(permission, shownAs),
     holdLists(key = KEY) {
@@ -142,11 +147,15 @@ export async function boot({
   provider,
   player = { introAvailable: () => true, intro: async () => {}, play: async () => {} },
   withKey = true,
+  spareMs,
+  progressMs,
 }: {
   home?: string
   provider?: Awaited<ReturnType<typeof fakeProvider>>
   player?: ReturnType<typeof systemPlayer>
   withKey?: boolean
+  spareMs?: number
+  progressMs?: number
 } = {}) {
   provider ??= await fakeProvider()
   const logs: string[] = []
@@ -158,6 +167,8 @@ export async function boot({
       player,
       logger: createLogger('fixture', (line) => logs.push(line)),
       openBrowser: async (url) => void opened.push(url),
+      spareMs,
+      progressMs,
     },
   )
   const url = `http://127.0.0.1:${(app.httpServer.address() as AddressInfo).port}`
@@ -209,6 +220,15 @@ export async function boot({
       undefined,
       { timeout: 5000 },
     ) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>
+  const meta = (agent: CallerAgent) => ({
+    [CONVERSATION_CONTEXT]: { workspace: 'fictional', conversation: 'first', label: 'Fictional' },
+    [CALLER_AGENT]: agent,
+  })
+  /** Stops the plugin while its callers stay connected. */
+  async function shutDown() {
+    open = false
+    await app.close()
+  }
   async function call(...args: Parameters<typeof raw>) {
     const result = await raw(...args)
     expect(result.isError, result.content[0].text).toBeFalsy()
@@ -234,5 +254,7 @@ export async function boot({
     call,
     refuse,
     stop,
+    meta,
+    shutDown,
   }
 }

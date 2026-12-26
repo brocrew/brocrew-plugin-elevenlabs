@@ -1,6 +1,6 @@
 import type { Express } from 'express'
 import type { Logger } from '../../shared/logger.js'
-import { MissingPermission, PERMISSIONS, SpeechError } from './elevenlabs.js'
+import { MissingPermission, PERMISSIONS, RefusedKey, SpeechError } from './elevenlabs.js'
 import type { speechService } from './speech.js'
 import type { voiceStore } from './state.js'
 
@@ -37,7 +37,7 @@ export function registerAdminRoutes(
       keyResult =
         error instanceof MissingPermission
           ? 'missing'
-          : error instanceof SpeechError && error.message === 'ElevenLabs refused this key.'
+          : error instanceof RefusedKey
             ? 'refused'
             : 'unavailable'
       if (error instanceof MissingPermission) keyMissing = error.permission ?? ''
@@ -200,8 +200,7 @@ export function registerAdminRoutes(
         case 'try-voice':
           if (!nonBlank(voiceId) || !nonBlank(text)) break
           try {
-            const { playback } = await speech.preview(voiceId, text, request.signal)
-            previewResult = playback
+            previewResult = await speech.preview(voiceId, text, request.signal)
           } catch (error) {
             previewResult =
               error instanceof SpeechError ? error.message : 'Could not try the voice.'
